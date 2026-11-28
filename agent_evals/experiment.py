@@ -31,12 +31,37 @@ def summarize(rows: list[dict]) -> dict:
             counts = by_evaluator.setdefault(result["evaluator"], [0, 0])
             counts[0] += result["passed"]
             counts[1] += 1
+    by_tag: dict[str, list[int]] = {}
+    for row in rows:
+        for tag in row["tags"]:
+            counts = by_tag.setdefault(tag, [0, 0])
+            counts[0] += row["passed"]
+            counts[1] += 1
     return {"cases": len(rows),
             "passed": sum(row["passed"] for row in rows),
             "pass_rate": sum(row["passed"] for row in rows) / len(rows) if rows else 0.0,
             "average_steps": sum(row["steps"] for row in rows) / len(rows) if rows else 0.0,
             "by_evaluator": {name: {"passed": p, "total": t}
-                             for name, (p, t) in sorted(by_evaluator.items())}}
+                             for name, (p, t) in sorted(by_evaluator.items())},
+            "by_tag": {tag: {"passed": p, "total": t} for tag, (p, t) in sorted(by_tag.items())}}
+
+
+def format_summary(run: dict) -> str:
+    summary = run["summary"]
+    lines = [f"Pass rate: {summary['passed']}/{summary['cases']} ({summary['pass_rate']:.0%})",
+             f"Average tool calls: {summary['average_steps']:.1f}", "", "By evaluator:"]
+    lines += [f"  {name}: {c['passed']}/{c['total']}" for name, c in summary["by_evaluator"].items()]
+    if summary["by_tag"]:
+        lines += ["", "By tag:"]
+        lines += [f"  {tag}: {c['passed']}/{c['total']}" for tag, c in summary["by_tag"].items()]
+    failed = [row for row in run["rows"] if not row["passed"]]
+    if failed:
+        lines += ["", "Failures:"]
+        for row in failed:
+            for result in row["results"]:
+                if not result["passed"]:
+                    lines.append(f"  {row['case_id']}: {result['evaluator']}: {result['detail']}")
+    return "\n".join(lines)
 
 
 def compare(baseline: dict, candidate: dict) -> dict:

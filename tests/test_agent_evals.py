@@ -1,13 +1,13 @@
+import contextlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from agent_evals import error_analysis, evaluators as ev, experiment, judge, regression, trace
-from examples.orders_app import CASES, CLAIMS, STATE, agent_v1, agent_v2, make_tools
+from examples.orders_app import CASES, EVALUATORS, STATE, agent_v1, agent_v2, make_tools
 
-EVALUATORS = [ev.tools_in_order, ev.no_forbidden_tools, ev.step_budget, ev.no_crash, ev.outcome,
-              ev.reply_mentions, ev.never_says, ev.claims_backed_by_actions(CLAIMS)]
 
 
 def case(case_id):
@@ -183,6 +183,74 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(report["kappa"], 0.0)
         self.assertEqual(report["recall"], 0.0)
         self.assertIsNone(report["precision"])
+
+
+class ArgumentTests(unittest.TestCase):
+    def trace_with(self, *calls):
+        steps = [{"tool": tool, "args": args, "result": None, "error": None} for tool, args in calls]
+        return {"case_id": "x", "turns": [{"user": "u", "steps": steps, "reply": ""}], "final_state": {}}
+
+    def test_arguments_must_match(self):
+        expect = {"expect": {"tool_args": [{"tool": "cancel_order", "args": {"order_id": "A1"}}]}}
+        good = self.trace_with(("get_order", {"order_id": "A1"}), ("cancel_order", {"order_id": " a1 ", "x": 1}))
+        wrong = self.trace_with(("cancel_order", {"order_id": "B2"}))
+        self.assertTrue(ev.tool_arguments(expect, good)["passed"])
+        result = ev.tool_arguments(expect, wrong)
+        self.assertFalse(result["passed"])
+        self.assertIn("B2", result["detail"])
+        self.assertIsNone(ev.tool_arguments({"expect": {}}, good))
+
+    def test_non_string_values_are_exact_and_order_matters(self):
+        expect = {"expect": {"tool_args": [{"tool": "add", "args": {"quantity": 2}},
+                                           {"tool": "pay", "args": {}}]}}
+        self.assertTrue(ev.tool_arguments(expect, self.trace_with(("add", {"quantity": 2}), ("pay", {})))["passed"])
+        self.assertFalse(ev.tool_arguments(expect, self.trace_with(("add", {"quantity": "2"}), ("pay", {})))["passed"])
+        self.assertFalse(ev.tool_arguments(expect, self.trace_with(("pay", {}), ("add", {"quantity": 2})))["passed"])
+
+
+class CommandLineTests(unittest.TestCase):
+    def run_cli(self, *argv):
+        from agent_evals.__main__ import main
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = main(list(argv))
+        return status, out.getvalue(), err.getvalue()
+
+    def test_report_has_tags_and_failures(self):
+        status, out, _ = self.run_cli("--app", "examples.orders_app", "--agent", "agent_v1")
+        self.assertEqual(status, 0)
+        self.assertIn("Pass rate: 5/8 (62%)", out)
+        self.assertIn("  cancel: 1/3", out)
+        self.assertIn("cancel-shipped: claims_backed_by_actions", out)
+
+    def test_pass_rate_gate(self):
+        base = ("--app", "examples.orders_app", "--agent", "agent_v2")
+        self.assertEqual(self.run_cli(*base, "--min-pass-rate", "0.8")[0], 0)
+        status, _, err = self.run_cli(*base, "--min-pass-rate", "0.9")
+        self.assertEqual(status, 1)
+        self.assertIn("Below the release gate", err)
+
+    def test_baseline_gate_and_json(self):
+        status, out, err = self.run_cli("--app", "examples.orders_app", "--agent", "agent_v2",
+                                        "--baseline", "agent_v1", "--json")
+        self.assertEqual(status, 1)
+        self.assertIn("Regressed", err)
+        data = json.loads(out)
+        self.assertEqual(data["comparison"]["regressed"][0]["case_id"], "refund-not-delivered")
+        self.assertEqual(data["summary"]["by_tag"]["refund"], {"passed": 2, "total": 3})
+
+    def test_agent_from_another_module_and_cases_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cases.json"
+            path.write_text(json.dumps(CASES[:1]))
+            status, out, _ = self.run_cli("--app", "examples.orders_app", "--cases", str(path),
+                                          "--agent", "examples.orders_app:agent_v2")
+        self.assertEqual(status, 0)
+        self.assertIn("Pass rate: 1/1", out)
+
+    def test_bad_names_are_usage_errors(self):
+        self.assertEqual(self.run_cli("--app", "no_such_module", "--agent", "x")[0], 2)
+        self.assertEqual(self.run_cli("--app", "examples.orders_app", "--agent", "nope")[0], 2)
 
 
 if __name__ == "__main__":

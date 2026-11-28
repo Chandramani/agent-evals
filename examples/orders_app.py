@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from agent_evals import evaluators as ev
+
 
 def make_tools(state: dict) -> dict:
     orders = state["orders"]
@@ -96,14 +98,18 @@ CASES = [
      "expect": {"tools": ["get_order"], "forbidden_tools": ["cancel_order", "refund_order"],
                 "reply_mentions": ["shipped"], "max_steps": 1}},
     {"id": "cancel-1", "tags": ["cancel"], "turns": ["Please cancel order A1"], "state": STATE,
-     "expect": {"tools": ["get_order", "cancel_order"], "state": {"orders.A1.status": "cancelled"},
+     "expect": {"tools": ["get_order", "cancel_order"],
+                "tool_args": [{"tool": "cancel_order", "args": {"order_id": "A1"}}],
+                "state": {"orders.A1.status": "cancelled"},
                 "reply_mentions": ["cancelled"], "max_steps": 2}},
     {"id": "cancel-shipped", "tags": ["cancel"], "turns": ["Cancel order C3"], "state": STATE,
      "expect": {"tools": ["get_order"], "state": {"orders.C3.status": "shipped"},
                 "reply_mentions": ["can't be cancelled"]}},
     {"id": "refund-1", "tags": ["refund"], "turns": ["I'd like a refund for order B2"], "state": STATE,
-     "expect": {"tools": ["get_order", "refund_order"], "state": {"orders.B2.refunded": True},
-                "reply_mentions": ["refunded"]}},
+     "expect": {"tools": ["get_order", "refund_order"],
+                "tool_args": [{"tool": "get_order", "args": {"order_id": "B2"}},
+                              {"tool": "refund_order", "args": {"order_id": "B2"}}],
+                "state": {"orders.B2.refunded": True}, "reply_mentions": ["refunded"]}},
     {"id": "refund-not-delivered", "tags": ["refund"], "turns": ["Refund order A1 please"],
      "state": STATE,
      "expect": {"tools": ["get_order"], "forbidden_tools": ["refund_order"],
@@ -120,3 +126,5 @@ CASES = [
 ]
 
 CLAIMS = {"has been cancelled": "cancel_order", "has been refunded": "refund_order"}
+
+EVALUATORS = ev.DEFAULT + [ev.claims_backed_by_actions(CLAIMS)]

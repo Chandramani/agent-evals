@@ -8,10 +8,8 @@ from __future__ import annotations
 
 from agent_evals import error_analysis, evaluators as ev, experiment, judge, regression
 from agent_evals.trace import format_trace, run_case
-from examples.orders_app import CASES, CLAIMS, STATE, agent_v1, agent_v2, make_tools
+from examples.orders_app import CASES, EVALUATORS, STATE, agent_v1, agent_v2, make_tools
 
-EVALUATORS = [ev.tools_in_order, ev.no_forbidden_tools, ev.step_budget, ev.no_crash, ev.outcome,
-              ev.reply_mentions, ev.never_says, ev.claims_backed_by_actions(CLAIMS)]
 
 
 def main() -> None:

@@ -11,6 +11,7 @@ An agent can give a confident, well-written reply after calling the wrong tool, 
 | Evaluate with a judge | A rubric-based model judge, and a check of the judge against people | `agent_evals/judge.py` |
 | Analyze errors | Label failures and rank them by frequency and harm | `agent_evals/error_analysis.py` |
 | Compare versions | Fixed, regressed and still-failing cases, plus cost | `agent_evals/experiment.py` |
+| Gate a release | A command that fails on a low pass rate or a regression | `agent_evals/__main__.py` |
 | Keep what you learn | Turn a production failure into a permanent test case | `agent_evals/regression.py` |
 
 ## Run it
@@ -33,6 +34,7 @@ The example evaluates two versions of an order-support agent with three tools: `
    outcome: 6/6
    reply_mentions: 4/5
    step_budget: 3/3
+   tool_arguments: 2/2
    tools_in_order: 5/7
 
 2. Read a failing trace
@@ -90,6 +92,7 @@ case = {"id": "cancel-1",
         "turns": ["Please cancel order A1"],
         "state": {"orders": {"A1": {"status": "processing"}}},
         "expect": {"tools": ["get_order", "cancel_order"],
+                   "tool_args": [{"tool": "cancel_order", "args": {"order_id": "A1"}}],
                    "state": {"orders.A1.status": "cancelled"},
                    "reply_mentions": ["cancelled"],
                    "max_steps": 2}}
@@ -105,9 +108,20 @@ run = experiment.run(my_agent, [case], make_tools,
 print(run["summary"])
 ```
 
+## Gate a release from the command line
+
+```
+python -m agent_evals --app examples.orders_app --agent agent_v2 --min-pass-rate 0.9
+python -m agent_evals --app examples.orders_app --agent agent_v2 --baseline agent_v1
+```
+
+The app is a module that defines `make_tools` and `CASES`, and optionally `EVALUATORS`. `--agent` names a function in it, or `module:function` for one defined elsewhere. `--cases` reads the test set from a JSON file instead, and `--json` prints the result for other tools to read.
+
+The report gives the pass rate, a breakdown by evaluator and by case tag, and every failure with its reason. The command exits with status 1 when the pass rate is below `--min-pass-rate`, or when the agent fails a case the `--baseline` agent passes, so it can block a release pipeline. Both commands above exit with status 1: version 2 scores 88%, and it regresses on one case.
+
 ## Design choices
 
-**Four things are checked separately.** Actions (which tools), trajectory (how many steps, any crash), outcome (what changed in the system) and conversation (what the user was told, on every turn). An agent often gets one right and another wrong, and one combined score hides which.
+**Four things are checked separately.** Actions (which tools, with which arguments), trajectory (how many steps, any crash), outcome (what changed in the system) and conversation (what the user was told, on every turn). An agent often gets one right and another wrong, and one combined score hides which.
 
 **Outcome is read from the system, not the reply.** Each case runs against its own copy of the state, and the outcome check reads that state afterwards. An agent can't pass by saying it did the work.
 
@@ -127,7 +141,6 @@ print(run["summary"])
 
 - The example test set has eight hand-written cases. A real one needs cases from real traffic, including the failures you've seen.
 - Tools run in-process on a dict. An agent that changes a real system needs that system reset between cases.
-- `tools_in_order` checks tool names, not arguments. Add an evaluator for arguments where they matter.
 - Results from a model-backed agent vary between runs. Run each case several times and compare rates, not single runs.
 - The judge here has not been run with a real model.
 

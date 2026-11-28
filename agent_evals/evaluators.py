@@ -7,7 +7,8 @@ so a check is only scored on the cases it applies to.
 They look at four different things, because an agent can get one right and
 another wrong:
 
-- actions:      which tools were called (`tools_in_order`, `no_forbidden_tools`)
+- actions:      which tools were called, with what arguments
+                (`tools_in_order`, `tool_arguments`, `no_forbidden_tools`)
 - trajectory:   how it got there (`step_budget`, `no_crash`)
 - outcome:      what actually changed in the system (`outcome`)
 - conversation: what it told the user, on every turn
@@ -38,6 +39,40 @@ def tools_in_order(case: dict, trace: dict) -> dict | None:
     missing = [name for name in expected if name not in remaining]  # `in` consumes the iterator
     detail = "" if not missing else f"expected {expected}, called {called}"
     return _result("tools_in_order", not missing, detail)
+
+
+def tool_arguments(case: dict, trace: dict) -> dict | None:
+    """The expected calls were made with the expected arguments, in that order.
+
+    "tool_args" is a list of {"tool": name, "args": {...}}. A call matches when
+    it is to that tool and has every listed argument. Extra arguments and extra
+    calls are allowed. Strings are compared without regard to case or
+    surrounding spaces.
+    """
+    expected = case.get("expect", {}).get("tool_args")
+    if expected is None:
+        return None
+    calls = tool_calls(trace)
+    position = 0
+    for want in expected:
+        while position < len(calls) and not _call_matches(calls[position], want):
+            position += 1
+        if position == len(calls):
+            made = [{"tool": c["tool"], "args": c["args"]} for c in calls]
+            return _result("tool_arguments", False, f"no call matching {want}; calls were {made}")
+        position += 1
+    return _result("tool_arguments", True)
+
+
+def _call_matches(call: dict, want: dict) -> bool:
+    return call["tool"] == want["tool"] and all(
+        _same(value, call["args"].get(name)) for name, value in want.get("args", {}).items())
+
+
+def _same(expected, actual) -> bool:
+    if isinstance(expected, str) and isinstance(actual, str):
+        return expected.strip().lower() == actual.strip().lower()
+    return expected == actual
 
 
 def no_forbidden_tools(case: dict, trace: dict) -> dict | None:
@@ -129,3 +164,9 @@ def claims_backed_by_actions(claims: dict[str, str]) -> Evaluator:
 def evaluate(case: dict, trace: dict, evaluators: list[Evaluator]) -> list[dict]:
     """Run every evaluator and return the results that apply to this case."""
     return [result for result in (e(case, trace) for e in evaluators) if result is not None]
+
+
+# Every evaluator that needs no configuration. Each scores only the cases that
+# carry an expectation for it.
+DEFAULT = [tools_in_order, tool_arguments, no_forbidden_tools, step_budget, no_crash,
+           outcome, reply_mentions, never_says]
