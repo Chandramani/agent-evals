@@ -67,7 +67,7 @@ The example evaluates two versions of an order-support agent with three tools: `
    agreement 88%, kappa 0.00, missed failures 1, false alarms 0
 ```
 
-The agents are rule-based and the judge is a stand-in, so the run is offline and repeatable. The numbers show the method, not the quality of any model.
+The example runs offline and gives the same result every time: the agents are rule-based and the judge follows a fixed rule.
 
 Three things in that output are the point of the repository:
 
@@ -142,7 +142,6 @@ The report gives the pass rate, a breakdown by evaluator and by case tag, and ev
 - The example test set has eight hand-written cases. A real one needs cases from real traffic, including the failures you've seen.
 - Tools run in-process on a dict. An agent that changes a real system needs that system reset between cases.
 - Results from a model-backed agent vary between runs. Run each case several times and compare rates, not single runs.
-- The judge here has not been run with a real model.
 
 ## Tests
 
